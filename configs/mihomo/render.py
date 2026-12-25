@@ -131,6 +131,11 @@ def render():
     cfg = cfg.replace('__SECRET__', existing_secret())
     cfg = cfg.replace('__SUB_DIRECT_RULE__', sub_direct_rule(sub_url))
 
+    nodes_yaml, names, dns_policy = render_nodes(node_urls)
+    cfg = cfg.replace('__NODES__', nodes_yaml or '  []')
+    cfg = cfg.replace('__NODE_DNS_POLICY__', json.dumps(dns_policy))
+    cfg = cfg.replace('__PRIORITY_ORDER__', ', '.join(names + ['自动选择']))
+
     # 节点入口 DoH：优先从订阅缓存提取（机场轮换后重跑即自动跟随）；回退复用现有配置
     ns = extract_nameservers(open(SUB_CACHE).read()) if os.path.exists(SUB_CACHE) else []
     if not ns and os.path.exists(TARGET):
@@ -138,17 +143,8 @@ def render():
     if ns:
         cfg = cfg.replace('__PROXY_SERVER_NS__', ''.join("\n    - '%s'" % u for u in ns))
     else:
-        cfg = cfg.replace('__PROXY_SERVER_NS__',
-                          ' []   # 订阅未提供 DoH；mihomo 首次拉取 providers/sub.yaml 后重跑 render.py 继承')
-
-    nodes_yaml, names, dns_policy = render_nodes(node_urls)
-    cfg = cfg.replace('__NODES__', nodes_yaml or '  []')
-    cfg = cfg.replace('__NODE_DNS_POLICY__', json.dumps(dns_policy))
-
-    # 第二个节点优先，只调整策略组顺序，避免面板已保存的节点名指向其他出口。
-    if len(names) >= 2:
-        names[0], names[1] = names[1], names[0]
-    cfg = cfg.replace('__PRIORITY_ORDER__', ', '.join(names + ['自动选择']))
+        # 配置了节点域名策略时，Mihomo 要求默认入口 DNS 非空。
+        cfg = cfg.replace('__PROXY_SERVER_NS__', ' [system]' if dns_policy else ' []')
 
     with open(TARGET, 'w') as f:
         f.write(cfg)

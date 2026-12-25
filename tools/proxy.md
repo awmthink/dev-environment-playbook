@@ -18,7 +18,7 @@
 | --- | --- |
 | `MIHOMO_URL` | 本机 HTTP 入口，默认 `http://127.0.0.1:7890`，端口与 Mihomo 的 `mixed-port` 保持一致。 |
 | `MIHOMO_SUB_URL` | 订阅 URL，供渲染脚本读取。 |
-| `MIHOMO_NODE_URLS` | 自有节点 URL，空格分隔，可留空。节点编号和使用顺序见 [出口优先级](mihomo.md#出口优先级)。 |
+| `MIHOMO_NODE_URLS` | 自有节点 URL 按[出口优先级](mihomo.md#出口优先级)从高到低排列，用空格分隔。留空时只用订阅。 |
 | `NO_PROXY_LIST` | 客户端直接访问的地址，包含回环地址和 `.local`。需要绕过本地代理的内网域名后缀只在本机追加。 |
 
 ## 配置思路
