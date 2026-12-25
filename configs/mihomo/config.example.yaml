@@ -1,7 +1,7 @@
-# mihomo 配置模板（脱敏）——真实文件 ~/.config/mihomo/config.yaml，权限 600，不入仓库
-# render.py 从本机 proxy.env 读取订阅和自有节点，生成配置时保留已有的控制器密钥。
+# 渲染后的 ~/.config/mihomo/config.yaml 含凭据，权限 600，不入仓库。
+# render.py 从本机 proxy.env 读取入口、订阅和自有节点，生成配置时保留已有的控制器密钥。
 
-mixed-port: 7890          # 本地 HTTP+SOCKS5 代理入口（mixed 同端口双协议）
+mixed-port: __MIXED_PORT__   # 与 shell 共用 MIHOMO_URL 的端口
 allow-lan: false          # 仅本机可用；远程访问面板/代理走 SSH 隧道
 mode: rule
 log-level: info

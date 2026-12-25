@@ -33,8 +33,8 @@ Linux 下用 systemd 用户服务常驻（无 sudo 依赖）+ `loginctl enable-l
 
 ### 入口与配置来源
 
-- `mixed-port` 默认在本机 7890 端口接收 HTTP 和 SOCKS5，控制器仅监听 `127.0.0.1:9090`。远程访问面板使用 SSH 隧道。
-- 将 [模板](../configs/mihomo/config.example.yaml) 和 [渲染脚本](../configs/mihomo/render.py) 配套放到 `~/.config/mihomo/`。脚本从 `~/.config/shell/proxy.env` 读取订阅地址 `MIHOMO_SUB_URL` 和可选的自有节点列表 `MIHOMO_NODE_URLS`。两个变量都用单行双引号赋值，多个节点 URL 用空格分隔。
+- 将 [模板](../configs/mihomo/config.example.yaml) 和 [渲染脚本](../configs/mihomo/render.py) 配套放到 `~/.config/mihomo/`。脚本从 [proxy.env](proxy.md) 读取 `MIHOMO_URL`、`MIHOMO_SUB_URL` 和可选的 `MIHOMO_NODE_URLS`，均用单行双引号赋值。
+- `MIHOMO_URL` 使用 `http://127.0.0.1:<端口>`。渲染出的 `mixed-port` 在该端口接收 HTTP 和 SOCKS5。控制器仅监听 `127.0.0.1:9090`，远程访问面板使用 SSH 隧道。
 - 在配置目录执行 `./render.py` 生成 `config.yaml`，用 `mihomo -t -d "$HOME/.config/mihomo"` 校验后再加载。`./render.py --restart` 会重新渲染并重启服务。重新渲染会保留控制器密钥。订阅链接和节点凭据仅留在本机，`proxy.env` 与 `config.yaml` 的权限设为 600。
 - 订阅由 `proxy-providers` 每日刷新。策略组和分流规则由本地模板维护，订阅只提供节点和解析其入口所需的 DNS。
 
@@ -46,7 +46,7 @@ Linux 下用 systemd 用户服务常驻（无 sudo 依赖）+ `loginctl enable-l
 | 故障转移（fallback） | 每 60 秒主动检查可用性（`lazy: false`），按优先级选第一个可用出口。自有节点全部不可用时使用「自动选择」。 |
 | 自动选择（url-test） | 只在订阅节点之间比较延迟，每 300 秒测速，容差 50 毫秒。 |
 
-`MIHOMO_NODE_URLS` 从左到右就是自有节点的故障转移顺序。把首选 URL 放在最前，调整顺序后重新渲染并加载配置。留空时只使用订阅组。
+`MIHOMO_NODE_URLS` 用空格分隔，从左到右就是故障转移顺序。支持 HTTP、HTTPS 和 SOCKS5，省略端口时分别使用 8080、443 和 1080。HTTPS 节点启用 TLS。把首选 URL 放在最前，调整顺序后重新渲染并加载配置。留空时只使用订阅组。
 
 节点名按位置生成。迁移已有配置时，先按实际出口的优先级排列 URL。若面板固定了某个节点，调序后需核对该名称对应的出口。
 
@@ -54,7 +54,7 @@ Linux 下用 systemd 用户服务常驻（无 sudo 依赖）+ `loginctl enable-l
 
 **节点入口解析**与目标站点分流分开配置。自有节点中的主机名通过 `proxy-server-nameserver-policy` 精确指定系统 DNS，便于在不同内网中解析。IP 地址无需添加策略。订阅节点使用订阅提供的 `proxy-server-nameserver`，避免公共 DNS 返回不可用的入口地址。
 
-1. 首条规则保证**订阅服务器直连**，避免更新订阅依赖失效的节点。域名用 `DOMAIN-SUFFIX`，IP 用带 `no-resolve` 的 `IP-CIDR`，避免提前解析无关域名。
+1. 首条规则仅让**订阅服务器本身直连**，避免更新订阅依赖失效的节点。域名用 `DOMAIN` 精确匹配，IPv4 用 `IP-CIDR` 的 `/32`，IPv6 用 `IP-CIDR6` 的 `/128`。两种 IP 规则都加 `no-resolve`，避免提前解析无关域名。
 2. **按域名分流时**，`GEOSITE,cn` 优先直连，`category-ai-!cn` 和 `google` 走 `PROXY`。复用域名库覆盖 ChatGPT、Codex、Gemini 和 Antigravity 等服务，避免异常 DNS 结果导致误直连。
 3. 剩余请求**按 IP 分流**，`GEOIP,private` 和 `GEOIP,CN` 直连。允许在这一步解析域名，让指向私有地址的内网站点也能直连。
 4. 自有 HTTP 代理可能拒绝向 80 端口建立隧道。对尚未匹配的请求，仅将 `ocsp.digicert.com` 和 `crl3.digicert.com` 的 **80 端口**交给「自动选择」，其余流量由 `MATCH` 交给 `PROXY`。
@@ -69,7 +69,7 @@ Linux 下用 systemd 用户服务常驻（无 sudo 依赖）+ `loginctl enable-l
 ## 参考
 
 - `configs/mihomo/config.example.yaml`（脱敏配置模板，render.py 的输入）
-- `configs/mihomo/render.py`（从 proxy.env 的 `MIHOMO_SUB_URL` / `MIHOMO_NODE_URLS` 渲染 config.yaml；订阅服务器 DIRECT 规则与入口 DoH 同样自动提取）
+- `configs/mihomo/render.py`（从 proxy.env 渲染入口、节点和订阅直连规则，自动提取节点入口 DoH）
 - `configs/mihomo/mihomo.service`（systemd 用户服务单元）
 - `~/.config/mihomo/`（真实配置，**本地、不提交**）
 
@@ -82,8 +82,9 @@ systemctl --user is-active mihomo    # 期望：active（Linux）
 brew services list | grep mihomo     # 期望：started（macOS）
 # 确认 PROXY 首选故障转移，自有节点排在自动选择之前，主动检查间隔为 60 秒
 sed -n '/^proxy-groups:/,/^rules:/p' "$HOME/.config/mihomo/config.yaml" | grep -E 'name:|proxies:|interval:|lazy:'
-curl -sx http://127.0.0.1:7890 -o /dev/null -w '%{http_code}\n' --max-time 15 https://www.baidu.com   # 期望 200（直连）
-curl -sx http://127.0.0.1:7890 -o /dev/null -w '%{http_code}\n' --max-time 15 \
+source ~/.config/shell/proxy.env
+curl -sx "$MIHOMO_URL" -o /dev/null -w '%{http_code}\n' --max-time 15 https://www.baidu.com   # 期望 200（直连）
+curl -sx "$MIHOMO_URL" -o /dev/null -w '%{http_code}\n' --max-time 15 \
      https://www.google.com/generate_204   # 期望 204（走 PROXY，实际出口在面板确认）
 systemctl --user status mihomo --no-pager | grep -E 'sub pull.*EOF|err code: 403' \
      && echo '订阅拉取异常（疑似死锁）' || echo '订阅拉取正常'   # 死锁检查（Linux；macOS 换 brew services output/-f 日志）

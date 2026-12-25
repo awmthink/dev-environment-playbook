@@ -16,10 +16,10 @@
 
 | 变量 | 用途 |
 | --- | --- |
-| `MIHOMO_URL` | 本机 HTTP 入口，默认 `http://127.0.0.1:7890`，端口与 Mihomo 的 `mixed-port` 保持一致。 |
+| `MIHOMO_URL` | 本机 HTTP 入口，默认 `http://127.0.0.1:7890`。渲染脚本和 shell 自动探测都使用这里的端口。 |
 | `MIHOMO_SUB_URL` | 订阅 URL，供渲染脚本读取。 |
 | `MIHOMO_NODE_URLS` | 自有节点 URL 按[出口优先级](mihomo.md#出口优先级)从高到低排列，用空格分隔。留空时只用订阅。 |
-| `NO_PROXY_LIST` | 客户端直接访问的地址，包含回环地址和 `.local`。需要绕过本地代理的内网域名后缀只在本机追加。 |
+| `NO_PROXY_LIST` | shell 与 macOS 系统代理共用的绕过列表，用逗号分隔。按本机需要调整内网域名后缀和网段。各客户端对 CIDR 的支持不同。 |
 
 ## 配置思路
 
@@ -29,13 +29,13 @@
 
 - `proxy_on` 将大小写两套 `http_proxy`、`https_proxy`、`all_proxy` 指向本机入口，并设置 `no_proxy` 和 `NO_PROXY`。订阅 URL 与自有节点凭据不导出。
 - `proxy_off` 清除当前 shell 的代理变量。端口只在启动时检查一次，停止 Mihomo 前先执行 `proxy_off`。服务启动后可在已有 shell 执行 `proxy_on`。
-- 未读取 rc 的进程可能已从父进程继承代理变量。排查时先检查该进程的环境。容器的回环地址指向容器自身，需确认本机入口在相应网络环境中可达。
+- 修改端口后先[重新渲染并加载 Mihomo 配置](mihomo.md#入口与配置来源)。已有 shell 执行 `source ~/.config/shell/proxy.env && proxy_on_if_running` 更新变量。长期运行的进程（如 Codex 后台服务）仍保留启动时的环境，需从更新后的环境重新启动。容器内的回环地址指向容器自身。
 
 ### 工具与系统代理
 
 Git、pnpm、npm、Homebrew 和 curl 优先使用环境变量。工具内单独设置的代理可能不会随 `proxy_off` 关闭。Docker 守护进程等独立服务需要单独检查其环境。
 
-macOS GUI 应用使用系统代理。用 `proxy_sys_on` 和 `proxy_sys_off` 单独管理，设置会跨重启保留。停用 Mihomo 前先关闭系统代理，避免应用继续连接已停用的端口。
+macOS GUI 应用使用系统代理。执行 `proxy_sys_on` 会为已启用的网络服务设置当前入口和绕过列表，将 `.local` 这样的后缀转换为 `*.local`。修改变量后需重新执行。设置会跨重启保留，停用 Mihomo 前先执行 `proxy_sys_off`。
 
 ## 参考
 

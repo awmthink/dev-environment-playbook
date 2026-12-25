@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""从 proxy.env 的两个出口变量渲染 mihomo config.yaml（幂等）。
+"""从 proxy.env 渲染 mihomo config.yaml（幂等）。
 
+- MIHOMO_URL       ：本机 HTTP 入口，决定 mixed-port
 - MIHOMO_SUB_URL   ：订阅连接（必填）
-- MIHOMO_NODE_URLS ：自定义扩展节点，空格分隔的 http/socks5 代理 URL（可选；留空则渲染出不带自定义节点的配置）
+- MIHOMO_NODE_URLS ：按优先级排列的 HTTP、HTTPS 或 SOCKS5 代理 URL，空格分隔，留空只使用订阅
 - 节点入口 DNS：自动从 providers/sub.yaml（mihomo 订阅缓存，每日自动刷新）提取 dns 段的
   proxy-server-nameserver 继承——机场入口域名为 CNAME 链 + IP 轮转型，公共 DNS 拿到死 IP；
   sub.yaml 不存在时回退复用现有 config.yaml 里的 DoH（首次落地需 mihomo 拉取订阅后重跑一次）
@@ -46,7 +47,7 @@ def extract_nameservers(text):
 def load_proxy_env():
     env = {}
     for line in open(PROXY_ENV):
-        m = re.match(r'^([A-Z_]+)="(.*)"\s*$', line.strip())
+        m = re.match(r'^([A-Z_]+)="([^"]*)"\s*(?:#.*)?$', line.strip())
         if m:
             env[m.group(1)] = m.group(2)
     return env
@@ -67,22 +68,14 @@ def sub_direct_rule(sub_url):
     """
     host = urllib.parse.urlparse(sub_url).hostname
     if not host:
-        return ''
+        sys.exit('MIHOMO_SUB_URL 缺少主机名')
     try:
-        ipaddress.ip_address(host)
-        # 订阅地址是 IP 时只匹配字面 IP，避免在域名分流前触发 DNS 查询。
-        return f'IP-CIDR,{host}/32,DIRECT,no-resolve'
+        ip = ipaddress.ip_address(host)
     except ValueError:
-        return f'DOMAIN-SUFFIX,{host},DIRECT'
-
-
-def load_node_urls(env):
-    """自定义节点 URL 列表：优先 MIHOMO_NODE_URLS（空格分隔），回退单值 MIHOMO_NODE_URL。"""
-    urls = env.get('MIHOMO_NODE_URLS', '').strip()
-    if urls:
-        return [u for u in urls.split() if u]
-    single = env.get('MIHOMO_NODE_URL', '').strip()
-    return [single] if single else []
+        return f'DOMAIN,{host},DIRECT'
+    # 仅匹配订阅服务器本身，避免在域名分流前触发 DNS 查询。
+    kind = 'IP-CIDR' if ip.version == 4 else 'IP-CIDR6'
+    return f'{kind},{ip}/{ip.max_prefixlen},DIRECT,no-resolve'
 
 
 def render_nodes(node_urls):
@@ -92,9 +85,9 @@ def render_nodes(node_urls):
     dns_policy = {}
     for i, url in enumerate(node_urls, start=1):
         u = urllib.parse.urlparse(url)
-        ptype = {'http': 'http', 'https': 'http', 'socks5': 'socks5'}.get(u.scheme)
-        if not ptype:
-            sys.exit('自定义节点仅支持 http/socks5 URL（复杂节点类型直接改 config.yaml），收到: %s' % u.scheme)
+        default_port = {'http': 8080, 'https': 443, 'socks5': 1080}.get(u.scheme)
+        if not default_port:
+            sys.exit('第 %d 个自定义节点仅支持 HTTP、HTTPS 或 SOCKS5' % i)
         if not u.hostname:
             sys.exit('第 %d 个自定义节点缺少主机名' % i)
         try:
@@ -105,28 +98,34 @@ def render_nodes(node_urls):
         names.append(name)
         lines = [
             '  - name: %s' % name,
-            '    type: %s' % ptype,
-            '    server: %s' % u.hostname,
-            '    port: %d' % (u.port or (1080 if ptype == 'socks5' else 8080)),
+            '    type: %s' % ('socks5' if u.scheme == 'socks5' else 'http'),
+            '    server: %s' % json.dumps(u.hostname),
+            '    port: %d' % (u.port or default_port),
         ]
+        if u.scheme == 'https':
+            lines.append('    tls: true')
         user = urllib.parse.unquote(u.username or '')
         pw = urllib.parse.unquote(u.password or '')
         if user:
-            lines.append('    username: "%s"' % user)
+            lines.append('    username: %s' % json.dumps(user))
         if pw:
-            lines.append('    password: "%s"' % pw)
+            lines.append('    password: %s' % json.dumps(pw))
         blocks.append('\n'.join(lines))
     return '\n'.join(blocks), names, dns_policy
 
 
 def render():
     env = load_proxy_env()
+    entry = re.fullmatch(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})', env.get('MIHOMO_URL', ''))
+    if not entry or int(entry.group(1)) > 65535:
+        sys.exit('MIHOMO_URL 应为 http://127.0.0.1:<端口>，端口范围 1–65535')
     sub_url = env.get('MIHOMO_SUB_URL', '').strip()
-    node_urls = load_node_urls(env)
+    node_urls = env.get('MIHOMO_NODE_URLS', '').split()
     if not sub_url:
         sys.exit('proxy.env 缺少 MIHOMO_SUB_URL（订阅连接）')
 
     cfg = open(TEMPLATE).read()
+    cfg = cfg.replace('__MIXED_PORT__', entry.group(1))
     cfg = cfg.replace('__SUB_URL__', sub_url)
     cfg = cfg.replace('__SECRET__', existing_secret())
     cfg = cfg.replace('__SUB_DIRECT_RULE__', sub_direct_rule(sub_url))
