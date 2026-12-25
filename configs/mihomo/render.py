@@ -13,6 +13,7 @@
 幂等：已有 config.yaml 的 API secret 会被复用，不重复生成。
 """
 import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -85,14 +86,21 @@ def load_node_urls(env):
 
 
 def render_nodes(node_urls):
-    """把节点 URL 列表渲染为 proxies 段 YAML，返回 (yaml, 节点名列表)。"""
+    """按声明顺序给自有节点编号，为域名入口单独指定系统 DNS。"""
     blocks = []
     names = []
+    dns_policy = {}
     for i, url in enumerate(node_urls, start=1):
         u = urllib.parse.urlparse(url)
         ptype = {'http': 'http', 'https': 'http', 'socks5': 'socks5'}.get(u.scheme)
         if not ptype:
             sys.exit('自定义节点仅支持 http/socks5 URL（复杂节点类型直接改 config.yaml），收到: %s' % u.scheme)
+        if not u.hostname:
+            sys.exit('第 %d 个自定义节点缺少主机名' % i)
+        try:
+            ipaddress.ip_address(u.hostname)
+        except ValueError:
+            dns_policy[u.hostname] = ['system']
         name = '自有节点' if i == 1 else '自有节点%d' % i
         names.append(name)
         lines = [
@@ -108,7 +116,7 @@ def render_nodes(node_urls):
         if pw:
             lines.append('    password: "%s"' % pw)
         blocks.append('\n'.join(lines))
-    return '\n'.join(blocks), names
+    return '\n'.join(blocks), names, dns_policy
 
 
 def render():
@@ -133,14 +141,14 @@ def render():
         cfg = cfg.replace('__PROXY_SERVER_NS__',
                           ' []   # 订阅未提供 DoH；mihomo 首次拉取 providers/sub.yaml 后重跑 render.py 继承')
 
-    if node_urls:
-        nodes_yaml, names = render_nodes(node_urls)
-        cfg = cfg.replace('__NODES__', nodes_yaml)
-        cfg = cfg.replace('__NODE_NAMES__', ', ' + ', '.join(names))
-    else:
-        # 未配置自定义节点：整段删除 proxies 与策略组内引用
-        cfg = re.sub(r'(?ms)^# 自定义扩展节点.*?(?=^proxy-groups:)', '', cfg)
-        cfg = cfg.replace('__NODE_NAMES__', '')
+    nodes_yaml, names, dns_policy = render_nodes(node_urls)
+    cfg = cfg.replace('__NODES__', nodes_yaml or '  []')
+    cfg = cfg.replace('__NODE_DNS_POLICY__', json.dumps(dns_policy))
+
+    # 第二个节点优先，只调整策略组顺序，避免面板已保存的节点名指向其他出口。
+    if len(names) >= 2:
+        names[0], names[1] = names[1], names[0]
+    cfg = cfg.replace('__PRIORITY_ORDER__', ', '.join(names + ['自动选择']))
 
     with open(TARGET, 'w') as f:
         f.write(cfg)

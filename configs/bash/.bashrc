@@ -6,7 +6,7 @@
 
 # ===== 本地配置（幂等 source）=====
 [ -f ~/.config/shell/env.sh ]      && source ~/.config/shell/env.sh
-[ -f ~/.config/shell/proxy.env ]   && source ~/.config/shell/proxy.env
+[ -f ~/.config/shell/proxy.env ]   && source ~/.config/shell/proxy.env && proxy_on_if_running
 [ -f ~/.config/shell/secrets.env ] && source ~/.config/shell/secrets.env
 
 # ===== 历史 =====

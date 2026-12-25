@@ -1,50 +1,59 @@
 # tool: 网络代理（proxy）
 
-> 跨工具的代理配置（shell / git / pnpm / docker / brew / curl 等）。**代理地址绝不进仓库**，只记思路。
+> Shell 和应用连接本机 [Mihomo](mihomo.md)。实际代理地址和凭据只保存在本地。
 
 ## 为什么用
-国内网络下，部分包源 / 模型 API / 文档需要代理；但地址随网络 / 机器变化，还可能含凭据，不能固化。
+
+开发工具共享一个本地入口。Mihomo 负责国内直连、境外分流和出口故障转移，切换节点时无需逐个修改 Git、包管理器或编辑器的配置。
 
 ## 最低版本要求
-- 不适用（配置类）
+
+代理开关使用 Bash 或 Zsh。Linux 用 `ss` 检查监听端口，macOS 用 `nc` 探测本机入口。
 
 ## 版本与安装策略
 
-**多版本需求：不适用**（配置类）。代理客户端统一用 mihomo（见 `mihomo.md`），`proxy_on` 的后端就是它的本地入口 `127.0.0.1:7890`。
+所有 shell 共用一份 `~/.config/shell/proxy.env`，权限设为 600。参照 [脱敏模板](../configs/shell/proxy.env.example) 合并开关函数和本机变量，再更新 rc 中的调用。
+
+| 变量 | 用途 |
+| --- | --- |
+| `MIHOMO_URL` | 本机 HTTP 入口，默认 `http://127.0.0.1:7890`，端口与 Mihomo 的 `mixed-port` 保持一致。 |
+| `MIHOMO_SUB_URL` | 订阅 URL，供渲染脚本读取。 |
+| `MIHOMO_NODE_URLS` | 自有节点 URL，空格分隔，可留空。节点编号和使用顺序见 [出口优先级](mihomo.md#出口优先级)。 |
+| `NO_PROXY_LIST` | 客户端直接访问的地址，包含回环地址和 `.local`。需要绕过本地代理的内网域名后缀只在本机追加。 |
 
 ## 配置思路
-**地址放本地**：`~/.config/shell/proxy.env`（仓库外、不入版本管理），shell 启动时 `source`——但**只定义变量与开关函数，不导出**（代理默认关闭，避免无谓流量/泄漏），需要时 `proxy_on`。
 
-本机 macOS 选择 shell 层也常开（rc 在 source 后直接 `proxy_on`，机器特定决策）：mihomo 分流引擎在，常开 ≠ 全走节点（国内仍直连）；代价是终端工具链与 mihomo 单点绑定，停用 mihomo 前先 `proxy_off`（GUI 层再 `proxy_sys_off`）。
+### Shell 启动与手动切换
 
-**两级出口**（客户端与分流规则见 `mihomo.md`）：
-- 默认：`proxy_on` → 本地 mihomo（国内/内网直连，境外走订阅节点，节点全挂自动回落自定义节点）
-- 应急：`MIHOMO_NODE_URLS`（自定义节点，空格分隔多个）可直接 `curl -x` 手动使用，取首个：`curl -x "${MIHOMO_NODE_URLS%% *}"`
+[.bashrc](../configs/bash/.bashrc) 和 [.zshrc](../configs/zsh/.zshrc) 加载 `proxy.env` 后调用 `proxy_on_if_running`。只有本机入口正在监听时才自动启用代理，服务未启动时保留继承的环境。单独 `source` 文件只定义变量和函数。
 
-需要统一处理的环境变量：
-- `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`（小写同名也设一份，部分工具只认小写）
+- `proxy_on` 将大小写两套 `http_proxy`、`https_proxy`、`all_proxy` 指向本机入口，并设置 `no_proxy` 和 `NO_PROXY`。订阅 URL 与自有节点凭据不导出。
+- `proxy_off` 清除当前 shell 的代理变量。端口只在启动时检查一次，停止 Mihomo 前先执行 `proxy_off`。服务启动后可在已有 shell 执行 `proxy_on`。
+- 未读取 rc 的进程可能已从父进程继承代理变量。排查时先检查该进程的环境。容器的回环地址指向容器自身，需确认本机入口在相应网络环境中可达。
 
-**系统代理（GUI app，仅 macOS）**：`proxy_on` 只改 shell 环境变量，GUI app（浏览器 / 豆包等）走的是 macOS 系统代理——GUI 客户端（ClashX 等）会自动设置，裸 mihomo **不会**，迁移后必须手动补上，否则 GUI app 全部直连。用 `proxy_sys_on` / `proxy_sys_off`（proxy.env 提供）管理：设置持久（跨重启，networksetup 层面）；**停用 mihomo 服务前先 `proxy_sys_off`**，否则走系统代理的 app 全部断连（国内流量也发往死端口）。
+### 工具与系统代理
 
-各工具的代理要点：
-- **git**：`git config --global http.proxy / https.proxy` 或走环境变量
-- **pnpm / npm**：`.npmrc` 的 `proxy` / `https-proxy`
-- **docker**：`~/.docker/config.json` 或 systemd drop-in（Linux）
-- **brew**：走环境变量
-- **curl**：环境变量或 `.curlrc`
+Git、pnpm、npm、Homebrew 和 curl 优先使用环境变量。工具内单独设置的代理可能不会随 `proxy_off` 关闭。Docker 守护进程等独立服务需要单独检查其环境。
 
-提供**开 / 关代理脚本**（`proxy_on` / `proxy_off`），只改当前 shell 环境变量，幂等。
+macOS GUI 应用使用系统代理。用 `proxy_sys_on` 和 `proxy_sys_off` 单独管理，设置会跨重启保留。停用 Mihomo 前先关闭系统代理，避免应用继续连接已停用的端口。
 
 ## 参考
-- `mihomo.md`（代理客户端本体：安装、分流规则、出口组）
-- `configs/shell/proxy.env.example`（脱敏模板，可提交）
-- `~/.config/shell/proxy.env`（真实地址，**本地、不提交**）
+
+- [Mihomo 配置与验证](mihomo.md)
+- [Shell 代理模板](../configs/shell/proxy.env.example)
 
 ## 验证
+
+启动 Mihomo 后新开终端，确认自动启用并验证手动切换。子 shell 结束后保留原会话的代理状态。
+
 ```sh
-source ~/.config/shell/proxy.env && proxy_on
-curl -sI --max-time 15 https://www.google.com | head -1   # 期望：HTTP/2 200（经 mihomo 节点/兜底）
-curl -s -o /dev/null -w '%{http_code}\n' https://www.baidu.com   # 期望：200（规则直连）
-echo "$HTTP_PROXY"               # 期望：http://127.0.0.1:7890
-scutil --proxy | grep HTTPEnable   # 期望：HTTPEnable : 1（GUI app 走 mihomo；proxy_sys_on 后）
+(
+  test -n "$MIHOMO_URL" && test "$HTTPS_PROXY" = "$MIHOMO_URL" && echo 'proxy on'   # 期望 proxy on
+  curl -sS --max-time 15 -o /dev/null -w '%{http_code}\n' https://www.google.com/generate_204   # 期望 204
+  proxy_off
+  test -z "${HTTPS_PROXY:-}" && echo 'proxy cleared'   # 期望 proxy cleared
+  proxy_on
+)
 ```
+
+macOS 执行 `proxy_sys_on` 后，`scutil --proxy | grep HTTPEnable` 应显示启用值 1。

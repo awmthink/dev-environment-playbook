@@ -32,8 +32,8 @@
 | Zellij | `zellij.md` | 已写（多路复用，**替代 tmux**；linux=GitHub 二进制 / mac=brew） |
 | Shell (zsh/bash + Starship) | `shell.md` | 已写（登录 shell + 提示符；starship 合入此卡片） |
 | CLI 增强工具 (rg/jq/fzf/fd) | `cli-utils.md` | 已写（shell 增强工具：搜索 / JSON / 模糊查找 / 文件查找） |
-| mihomo（Clash Meta） | `mihomo.md` | 已写（分流代理客户端：国内直连/境外走节点；linux=GitHub 二进制+systemd user / mac=brew） |
-| 网络代理 | `proxy.md` | 已写（proxy_on/off 环境变量开关；后端为 mihomo） |
+| mihomo（Clash Meta） | `mihomo.md` | 已写（分流代理客户端：国内直连/自有节点优先/订阅兜底；linux=GitHub 二进制+systemd user / mac=brew） |
+| 网络代理 | `proxy.md` | 已写（检测本机 Mihomo 入口后自动启用，支持 proxy_on/off） |
 | Node.js + pnpm | `node.md` | 已写（mise 管 node；pnpm via corepack） |
 | Python + uv | `python.md` | 已写（mise 管 python；uv 作项目引擎） |
 | Go | `go.md` | 已写（mise 管） |

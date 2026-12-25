@@ -1,9 +1,5 @@
 # mihomo 配置模板（脱敏）——真实文件 ~/.config/mihomo/config.yaml，权限 600，不入仓库
-# 出口只有两类：① 订阅连接（proxy-providers 自动更新）② 自定义扩展节点（proxies 手动追加）
-# 落地时替换占位符：
-#   __SUB_URL__        订阅链接（含 token，放 ~/.config/mihomo/subscription.url 之类的本地文件）
-#   __SECRET__         API 密钥：openssl rand -hex 16
-#   __NODE_*__         自定义节点的地址与凭据（无凭据的类型删掉 username/password 即可）
+# render.py 从本机 proxy.env 读取订阅和自有节点，生成配置时保留已有的控制器密钥。
 
 mixed-port: 7890          # 本地 HTTP+SOCKS5 代理入口（mixed 同端口双协议）
 allow-lan: false          # 仅本机可用；远程访问面板/代理走 SSH 隧道
@@ -19,16 +15,14 @@ profile:
 
 geodata-mode: false      # GEOIP 走 metadb（体积小、更新快）
 
-# DNS：目标域名解析走国内 DNS；节点入口域名（CNAME 链 + IP 轮转型，公共/系统 DNS 常给死 IP，
-# 表现为节点全“假死”）必须用机场订阅 dns 段提供的专用 DoH（proxy-server-nameserver）。
-# render.py 自动从 providers/sub.yaml（mihomo 每日自动刷新的订阅缓存）提取继承；
-# 订阅自带的 rules/groups 仍全部丢弃，分流以本配置为准
+# 订阅节点入口可能依赖订阅提供的 DoH。自有节点单独用系统 DNS，以便解析内网域名。
 dns:
   enable: true
   ipv6: true
   default-nameserver: [223.5.5.5, 119.29.29.29]
   nameserver: [223.5.5.5, 119.29.29.29]
   proxy-server-nameserver:__PROXY_SERVER_NS__
+  proxy-server-nameserver-policy: __NODE_DNS_POLICY__
 
 proxy-providers:
   sub:
@@ -42,27 +36,26 @@ proxy-providers:
       url: https://www.gstatic.com/generate_204
       interval: 600
 
-# 自定义扩展节点：手动追加、不经订阅的出口（由 render.py 从 proxy.env 的 MIHOMO_NODE_URLS 渲染，
-# 空格分隔多个 http/socks5 代理 URL；ss/vmess/trojan 等复杂类型直接在此手写、不经过渲染）
 proxies:
 __NODES__
 
 proxy-groups:
-  - name: PROXY            # 手动选择：订阅节点 + 策略入口
+  - name: PROXY            # 默认故障转移，保留手动选择入口
     type: select
-    proxies: [自动选择, 故障转移__NODE_NAMES__]
+    proxies: [故障转移, __PRIORITY_ORDER__]
     use: [sub]
-  - name: 自动选择          # 定时测速挑最快，仅订阅节点——自定义节点不参与自动测速，
-    type: url-test         # 避免流量被自动路由到需要手动管控的出口（如内网/审计相关）
+  - name: 自动选择          # 仅在订阅节点之间比较延迟
+    type: url-test
     use: [sub]
     url: https://www.gstatic.com/generate_204
     interval: 300
     tolerance: 50          # 延迟差超阈值才切换，防抖
-  - name: 故障转移          # 订阅全挂时回落自定义节点（单入口机场的必需兜底；列表首节点优先）
+  - name: 故障转移          # 自有节点均不可用时才使用订阅
     type: fallback
-    proxies: [自动选择__NODE_NAMES__]
+    proxies: [__PRIORITY_ORDER__]
     url: https://www.gstatic.com/generate_204
-    interval: 300
+    interval: 60
+    lazy: false
 
 rules:
   # 订阅服务器必须直连：若走 MATCH→PROXY，节点全挂时订阅拉取失败、无法自愈
@@ -74,5 +67,8 @@ rules:
   # 其余域名再解析 IP，保留内网域名和国内 IP 直连。
   - GEOIP,private,DIRECT
   - GEOIP,CN,DIRECT
+  # 自有 HTTP 代理可能拒绝向 80 端口建立隧道，仅这两项证书状态查询改走订阅。
+  - AND,((DOMAIN,ocsp.digicert.com),(DST-PORT,80)),自动选择
+  - AND,((DOMAIN,crl3.digicert.com),(DST-PORT,80)),自动选择
   # 其余全部走出口组
   - MATCH,PROXY
