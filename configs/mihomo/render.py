@@ -69,7 +69,8 @@ def sub_direct_rule(sub_url):
         return ''
     try:
         ipaddress.ip_address(host)
-        return f'IP-CIDR,{host}/32,DIRECT'
+        # 订阅地址是 IP 时只匹配字面 IP，避免在域名分流前触发 DNS 查询。
+        return f'IP-CIDR,{host}/32,DIRECT,no-resolve'
     except ValueError:
         return f'DOMAIN-SUFFIX,{host},DIRECT'
 

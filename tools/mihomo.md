@@ -38,8 +38,9 @@ Linux 下用 systemd 用户服务常驻（无 sudo 依赖）+ `loginctl enable-l
 - **只监听 127.0.0.1**（mixed-port 7890、external-controller 9090）：远程机器访问面板走 SSH 隧道（`ssh -L 9090:127.0.0.1:9090`），不暴露局域网
 - **出口只有两类，声明集中在 `proxy.env` 两个变量**：① `MIHOMO_SUB_URL` 订阅连接（`proxy-providers`，每日自动更新）② `MIHOMO_NODE_URLS` 自定义扩展节点（空格分隔多个 http/socks5 代理 URL，列表顺序即故障转移优先级）。落地时用 `configs/mihomo/render.py` 渲染出 `config.yaml`（幂等，复用已有 secret）；ss/vmess 等复杂节点类型直接改 `config.yaml`
 - **订阅经 `proxy-providers` 引入，只取 `proxies` 段**：订阅自带的 rules/groups 全部丢弃（分流规则以自己的 config 为准，不受订阅方模板绑架）；唯一例外是 dns 段的 `proxy-server-nameserver` 必须继承（见下方已知坑），render.py 自动从订阅缓存提取
-- **规则首条恒为订阅服务器 DIRECT**（render.py 从 `MIHOMO_SUB_URL` 自动生成，IP 出 `IP-CIDR`、域名出 `DOMAIN-SUFFIX`）：订阅拉取若落到 `MATCH→PROXY`，订阅节点全挂时连订阅都拉不到，死锁无法自愈（见下方已知坑）
-- **规则四条**：内网直连（`GEOIP,private,DIRECT,no-resolve`）→ `GEOSITE,cn` 直连 → `GEOIP,CN` 直连 → `MATCH` 走出口组
+- `render.py` 根据 `MIHOMO_SUB_URL` 生成首条规则，保证**订阅服务器始终直连**。域名用 `DOMAIN-SUFFIX`，IP 用带 `no-resolve` 的 `IP-CIDR`，避免为无关域名提前查询 DNS。
+- **先按域名分流**，`GEOSITE,cn` 优先直连，`GEOSITE,category-ai-!cn` 和 `GEOSITE,google` 走 `PROXY`。复用域名库覆盖 ChatGPT、Codex、Gemini 和 Antigravity 等服务，避免错误的 DNS 结果让这些请求命中 `GEOIP,CN` 直连。
+- **其余请求再按 IP 分流**，`GEOIP,private` 和 `GEOIP,CN` 直连，最后由 `MATCH` 走 `PROXY`。内网规则允许解析域名，确保指向私有地址的内网站点也能直连。
 - **组结构**：`PROXY`(select) 聚合 [ `自动选择`(url-test，仅订阅节点)、`故障转移`(fallback → 自定义节点)、全部出口 ]；**自定义节点不进自动测速组**——出口需手动管控的场景（如内网代理），不该被测速自动选中。`故障转移` 里自定义节点按声明顺序排列，首节点优先
 - `store-selected: true`：记住面板手动选择，重启不丢
 - **订阅 URL / 节点凭据绝不进仓库**；真实 config.yaml 权限 600
@@ -64,6 +65,7 @@ Linux 下用 systemd 用户服务常驻（无 sudo 依赖）+ `loginctl enable-l
 
 ```sh
 mihomo -v                            # 期望：>= v1.19
+mihomo -t -d "$HOME/.config/mihomo"   # 期望：test is successful，确认本机 geosite.dat 包含所需分组
 systemctl --user is-active mihomo    # 期望：active（Linux）
 brew services list | grep mihomo     # 期望：started（macOS）
 curl -sx http://127.0.0.1:7890 -o /dev/null -w '%{http_code}\n' https://www.baidu.com     # 期望：200（规则直连）

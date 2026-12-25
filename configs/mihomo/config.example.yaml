@@ -67,10 +67,12 @@ proxy-groups:
 rules:
   # 订阅服务器必须直连：若走 MATCH→PROXY，节点全挂时订阅拉取失败、无法自愈
   - __SUB_DIRECT_RULE__
-  # 内网地址一律直连，no-resolve 避免无谓 DNS 查询
-  - GEOIP,private,DIRECT,no-resolve
-  # 国内域名与 IP 直连 —— 分流核心
+  # 国内域名优先。境外 AI 和 Google 按域名分流，避免异常 DNS 结果误命中 GEOIP 直连。
   - GEOSITE,cn,DIRECT
+  - GEOSITE,category-ai-!cn,PROXY
+  - GEOSITE,google,PROXY
+  # 其余域名再解析 IP，保留内网域名和国内 IP 直连。
+  - GEOIP,private,DIRECT
   - GEOIP,CN,DIRECT
   # 其余全部走出口组
   - MATCH,PROXY
